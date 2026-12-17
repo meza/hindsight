@@ -14,6 +14,7 @@
  *   3. dynamic — `bankIdTemplate` (default "coding-agent::{gitProject}") with placeholders:
  *        {gitProject}  worktree-aware repo name (all worktrees share it; outside a repo: the
  *                      basename of the directory the SESSION started in, not the agent's live cwd)
+ *        {gitOwner} / {gitRepoFullName} / {repoUrl}  repository identity from origin (see README)
  *        {project}     working-directory basename (no git involved)
  *        {harness}     the entry point asking ("opencode", "claude-code", "codex", "antigravity-cli", ...)
  *        {channel}     $HINDSIGHT_CHANNEL_ID or "default"
@@ -31,7 +32,8 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, normalize, sep } from "node:path";
 import { diag } from "./diag";
-import { probeGitLayout } from "./git-layout";
+import { probeGitLayout, type GitLayout } from "./git-layout";
+import { gitOrigin } from "./git-remote";
 import { log } from "./log";
 import { applyTemplate } from "./template";
 
@@ -77,7 +79,10 @@ export class BankResolutionError extends Error {
 /** Main-worktree root for a directory inside a git repo (worktree- and bare-repo-aware). */
 export function resolveProjectRoot(directory: string): ProjectRoot {
   if (!directory) return { status: "absent" };
-  const layout = probeGitLayout(directory);
+  return projectRootFromLayout(probeGitLayout(directory));
+}
+
+function projectRootFromLayout(layout: GitLayout): ProjectRoot {
   if (layout.status !== "resolved") return layout;
   const commonDir = layout.commonDir;
   // Clones + `git worktree add`: common-dir is `<main root>/.git`.
@@ -143,9 +148,8 @@ function dirName(directory: string): string {
 }
 
 /**
- * The main-worktree root for a location, or null — ONE cascade, shared by the two things that ask
- * it: which repo names this bank (`gitProjectName`) and which repo's approval and mapping this
- * directory inherits (`lookupDirectories`). They used to walk their own copies, and the copies
+ * The Git layout for a location — one cascade shared by bank naming, remote identity, and path
+ * approval and mapping. Bank naming and approval used to walk their own copies, and the copies
  * disagreed: bank identity consulted the session root while approval did not, so a directory could
  * be named after a repo it was not allowed to be remembered for.
  *
@@ -154,7 +158,7 @@ function dirName(directory: string): string {
  * exported roots are a last rescue, not a new source of truth — and both name the CURRENT
  * session's own project, so neither can reach a repo this session was not already working in.
  */
-function mainWorktreeRoot(directory: string, sessionRoot = ""): ProjectRoot {
+function mainWorktreeLayout(directory: string, sessionRoot = ""): GitLayout {
   const candidates = [
     nearestExistingDir(directory),
     sessionRoot,
@@ -163,14 +167,44 @@ function mainWorktreeRoot(directory: string, sessionRoot = ""): ProjectRoot {
   // A failure anywhere in the cascade is remembered but not returned early: a later candidate may
   // still answer, and only when NONE does does the difference between "no repository here" and
   // "could not tell" matter.
-  let failure: ProjectRoot | null = null;
+  let failure: GitLayout | null = null;
   for (const candidate of candidates) {
     if (!candidate) continue;
-    const projectRoot = resolveProjectRoot(candidate);
-    if (projectRoot.status === "resolved") return projectRoot;
-    if (projectRoot.status === "failed") failure = projectRoot;
+    const layout = probeGitLayout(candidate);
+    if (layout.status === "resolved") return layout;
+    if (layout.status === "failed") failure = layout;
   }
   return failure ?? { status: "absent" };
+}
+
+function mainWorktreeRoot(directory: string, sessionRoot?: string): ProjectRoot {
+  return projectRootFromLayout(mainWorktreeLayout(directory, sessionRoot));
+}
+
+/** Resolve both memory and bank templates from the same checkout and the same origin. */
+export function projectRemoteResolvers(
+  directory: string,
+  sessionRoot?: string,
+  target: "memory" | "bankId" = "memory"
+) {
+  let remote: ReturnType<typeof gitOrigin> | undefined;
+  const resolve = (field: keyof NonNullable<typeof remote>) => {
+    if (remote === undefined) {
+      const layout = mainWorktreeLayout(directory, sessionRoot);
+      remote = layout.status === "resolved" ? gitOrigin(layout.commonDir) : null;
+    }
+    const value = remote?.[field];
+    if (target === "memory") return value ?? "unknown";
+    if (!value) throw new BankResolutionError("configured bank ID requires an identifiable repository origin");
+
+    // Bank IDs occupy one URL path segment. Colons preserve namespace boundaries without slashes.
+    return field === "url" ? encodeURIComponent(value) : value.replaceAll("/", ":");
+  };
+  return {
+    gitOwner: () => resolve("owner"),
+    gitRepoFullName: () => resolve("fullName"),
+    repoUrl: () => resolve("url"),
+  };
 }
 
 function gitProjectName(directory: string, resolveWorktrees: boolean, sessionRoot = ""): string {
@@ -327,6 +361,7 @@ export function deriveBankId(
     harness: () => harness,
     project: () => dirName(directory),
     gitProject: () => gitProjectName(directory, config.resolveWorktrees ?? true, sessionRoot),
+    ...projectRemoteResolvers(directory, sessionRoot, "bankId"),
     channel: () => process.env.HINDSIGHT_CHANNEL_ID || "default",
     user: () => process.env.HINDSIGHT_USER_ID || "anonymous",
   };

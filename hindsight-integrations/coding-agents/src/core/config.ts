@@ -94,7 +94,7 @@ export interface RawConfig {
   bankId?: string; // EXPLICIT memory bank id — set = static bank; unset = per-repo dynamic (core/bank.ts)
   dynamicBankId?: boolean; // force dynamic resolution even when bankId is set (default: dynamic iff no bankId)
   bankIdTemplate?: string; // dynamic bank id format (default "coding-agent::{gitProject}" — harness-neutral) —
-  //   placeholders: {gitProject} {project} {harness} {channel} {user} (see core/bank.ts)
+  //   placeholders: see core/bank.ts
   mapPathToBank?: Record<string, string>; // absolute path -> bank; longest prefix wins; overrides everything
   resolveWorktrees?: boolean; // {gitProject}: worktrees share the main repo's bank (default true)
   /** Run memory ONLY in projects that were opted in (default false: every project gets memory,
@@ -286,9 +286,8 @@ export interface RawConfig {
    *  "none"    = git ingestion off entirely. Default "message" (cheap by default; opt into depth). */
   gitIngest?: "message" | "full" | "none";
   /** Extra tags stamped on every session write-back, e.g. ["project:{gitProject}", "env:work"].
-   *  Placeholders: {gitProject} {project} {harness} {bankId} {sessionId} {timestamp} {channel}
-   *  {user} {branch} (see core/retain-stamp.ts). Mainly for a SHARED bank, where the bank id no longer says
-   *  which repo a memory came from. Built-in tags win on conflict. */
+   *  See core/retain-stamp.ts for placeholders. Mainly for a SHARED bank, where the bank id no longer
+   *  says which repo a memory came from. Built-in tags win on conflict. */
   retainTags?: string[];
   /** Extra metadata stamped on every session write-back, e.g. {"repo": "{gitProject}"}. Same
    *  placeholders as retainTags; built-in metadata (harness attribution) wins on conflict. */

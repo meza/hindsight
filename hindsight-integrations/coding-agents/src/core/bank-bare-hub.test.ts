@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { projectNameOf, resolveProjectRoot } from "./bank";
+import { deriveBankId, projectNameOf, resolveProjectRoot } from "./bank";
 
 const fixtures: string[] = [];
 
@@ -58,6 +58,16 @@ describe("bare-hub project resolution", () => {
 
     expect(rootOf(bare)).toBe(realpathSync(bare));
     expect(projectNameOf(bare)).toBe("myproject.git");
+  });
+
+  it("reads origin from a bare hub that is only discoverable through its linked worktree", () => {
+    const root = mkdtempSync(join(tmpdir(), "hs-bare-hub-"));
+    fixtures.push(root);
+    const { hub, worktree } = createBareHub(root, ".bare");
+    rmSync(join(hub, ".git"));
+    git(join(hub, ".bare"), ["remote", "add", "origin", "git@git.example.com:acme/tools.git"]);
+
+    expect(deriveBankId({ bankIdTemplate: "{gitRepoFullName}" }, worktree)).toBe("acme:tools");
   });
 
   it("keeps ordinary repositories unchanged", () => {

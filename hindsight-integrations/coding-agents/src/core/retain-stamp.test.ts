@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { deriveBankId, deriveBankIdOrSkip } from "./bank";
 import { buildRetainStamp, resolveRecallTags } from "./retain-stamp";
 
 let repo: string;
@@ -209,5 +210,97 @@ describe("resolveRecallTags (#4226)", () => {
       "harness:codex",
     ]);
     expect(resolveRecallTags([], ctx())).toEqual([]);
+  });
+});
+
+describe("repository origin placeholders", () => {
+  const retainTags = ["owner:{gitOwner}", "repository:{gitRepoFullName}"];
+  const bankIdTemplate = "coding-agent::{gitRepoFullName}";
+
+  it("uses the same repository identity in retain, recall, and bank templates", () => {
+    execFileSync("git", ["remote", "add", "origin", "git@git.example.com:Acme/platform/tools.git"], {
+      cwd: repo,
+    });
+    const stamp = buildRetainStamp(
+      { retainTags, retainMetadata: { url: "{repoUrl}" }, retainContext: "Repo {gitRepoFullName}" },
+      ctx()
+    );
+    expect(stamp.tags).toEqual(["owner:Acme/platform", "repository:Acme/platform/tools"]);
+    expect(stamp.metadata.url).toBe("ssh://git.example.com/Acme/platform/tools.git");
+    expect(stamp.context).toBe("Repo Acme/platform/tools");
+    expect(resolveRecallTags(retainTags, ctx())).toEqual(stamp.tags);
+    expect(deriveBankId({ bankIdTemplate }, repo)).toBe("coding-agent::Acme:platform:tools");
+    expect(deriveBankId({ bankIdTemplate: "{gitOwner}::{repoUrl}" }, repo)).toBe(
+      "Acme:platform::ssh%3A%2F%2Fgit.example.com%2FAcme%2Fplatform%2Ftools.git"
+    );
+  });
+
+  it("never stamps authentication details from an HTTPS remote", () => {
+    execFileSync(
+      "git",
+      [
+        "remote",
+        "add",
+        "origin",
+        "https://user:secret@git.example.com/acme/tools.git?token=secret#secret",
+      ],
+      { cwd: repo }
+    );
+    const stamp = buildRetainStamp({ retainTags: [...retainTags, "url:{repoUrl}"] }, ctx());
+    expect(stamp.tags).toEqual([
+      "owner:acme",
+      "repository:acme/tools",
+      "url:https://git.example.com/acme/tools.git",
+    ]);
+  });
+
+  it.each([
+    null,
+    "file:///tmp/acme/tools.git",
+    "C:/dev/acme/tools.git",
+  ])("handles an unusable origin (%s) without attributing it to a repository", (remote) => {
+    if (remote) execFileSync("git", ["remote", "add", "origin", remote], { cwd: repo });
+    expect(buildRetainStamp({ retainTags: [...retainTags, "url:{repoUrl}"] }, ctx()).tags).toEqual([
+      "owner:unknown",
+      "repository:unknown",
+      "url:unknown",
+    ]);
+    expect(deriveBankIdOrSkip({ bankIdTemplate }, repo)).toBeNull();
+  });
+
+  it("resolves the hosted URL even when the remote path has no owner", () => {
+    execFileSync("git", ["remote", "add", "origin", "git://git.example.com/tools.git"], { cwd: repo });
+
+    expect(resolveRecallTags([...retainTags, "url:{repoUrl}"], ctx())).toEqual([
+      "owner:unknown",
+      "repository:unknown",
+      "url:git://git.example.com/tools.git",
+    ]);
+    expect(deriveBankIdOrSkip({ bankIdTemplate }, repo)).toBeNull();
+    expect(deriveBankId({ bankIdTemplate: "{repoUrl}" }, repo)).toBe(
+      "git%3A%2F%2Fgit.example.com%2Ftools.git"
+    );
+  });
+
+  it("uses the same origin from the main checkout and a linked worktree", () => {
+    execFileSync("git", ["remote", "add", "origin", "ssh://git@git.example.com:2222/acme/tools.git"], {
+      cwd: repo,
+    });
+    execFileSync(
+      "git",
+      [
+        "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+        "commit", "-q", "--allow-empty", "-m", "test",
+      ],
+      { cwd: repo }
+    );
+    const worktree = join(repo, "linked");
+    execFileSync("git", ["worktree", "add", "--detach", worktree], { cwd: repo });
+
+    expect(resolveRecallTags(retainTags, ctx({ directory: worktree }))).toEqual([
+      "owner:acme",
+      "repository:acme/tools",
+    ]);
+    expect(deriveBankId({ bankIdTemplate }, worktree)).toBe(deriveBankId({ bankIdTemplate }, repo));
   });
 });
