@@ -541,7 +541,6 @@ Coding memory is **per repository**. Resolution order for the working directory:
      `cd`s into a subdirectory keeps writing to one bank, and a subdirectory gets its own bank only
      when you deliberately start a session there
    - `{project}` — plain working-directory basename
-   - `{gitOwner}`, `{gitRepoFullName}`, and `{repoUrl}` — see [Recording where a memory came from](#recording-where-a-memory-came-from) for the values from `origin`. For bank IDs, namespace separators become colons (`acme/tools` becomes `acme:tools`) and the URL is percent-encoded. If dynamic bank resolution cannot fill one of these placeholders, the agent continues without Hindsight for that session or turn. Use `bankId` for a fixed bank or `mapPathToBank` for a directory override if those sessions need memory.
    - `{harness}` — the entry point asking (`opencode`, `claude-code`, `codex`, `antigravity-cli`, `cursor-cli`, `copilot-cli`)
    - `{channel}` / `{user}` — `$HINDSIGHT_CHANNEL_ID` / `$HINDSIGHT_USER_ID`
 
@@ -562,34 +561,21 @@ every memory looks alike. `retainTags` and `retainMetadata` stamp that provenanc
 git history and diffs, survey lifecycle documents, initiative markers, and documents saved through
 `hindsight_ingest_document`:
 
-```json
+```jsonc
 {
-  "bankId": "shared",
-  "retainTags": ["repo:{gitRepoFullName}", "repo-owner:{gitOwner}"],
-  "retainMetadata": { "repoUrl": "{repoUrl}" }
+  "bankId": "shared", // one bank for everything
+  "retainTags": ["project:{gitProject}", "env:work"],
+  "retainMetadata": { "repo": "{gitProject}" },
 }
 ```
 
-Both settings accept the placeholders listed under [Bank resolution](#bank-resolution), plus `{bankId}`,
-`{sessionId}`, `{timestamp}` and `{branch}`.
+Recalls can then filter by `project:<repo>`, and every document shows which repository it came out
+of. Both accept the same placeholders as `bankIdTemplate` — `{gitProject}`, `{project}`,
+`{harness}`, `{channel}`, `{user}` — plus `{bankId}`, `{sessionId}`, `{timestamp}` and `{branch}`.
 `{gitProject}` is worktree-aware here too, so every linked worktree of a repo stamps one name.
 `{sessionId}` resolves to `unknown` for documents that do not originate from an agent session.
 `{branch}` is the branch checked out when the memory is saved (`detached` on a detached HEAD,
 `unknown` outside git).
-
-These placeholders use the main checkout's `origin` fetch URL, including for linked worktrees.
-For `https://git.example.com/acme/tools.git`, the example saves `repo:acme/tools` and
-`repo-owner:acme`, with `https://git.example.com/acme/tools.git` in the `repoUrl` metadata.
-The owner includes any nested namespace. Use `{repoUrl}` in a tag if the host also needs to be
-part of the filter. It strips user information, query strings, and fragments, and presents
-SCP-style remotes as SSH URLs.
-
-The placeholders accept HTTP, HTTPS, SSH, SCP-style SSH, and Git remotes with path segments made
-from letters (`A`–`Z`, `a`–`z`), digits, dots, hyphens, and underscores. `{gitOwner}` and
-`{gitRepoFullName}` also require a namespace in the path. In memory templates, missing or
-unsupported values expand to `unknown`. Examples include local remotes such as
-`file:///work/tools.git` and paths containing percent-encoded spaces. A recall filter that
-expands to `repo:unknown` can match any memory carrying that tag.
 
 The branch is also recorded on its own, with nothing to configure: every memory saved from a git
 repo carries `metadata.branch`, so a fact learnt on a branch that was never merged can be told apart
@@ -607,12 +593,11 @@ reflect reads the whole bank, so in a shared bank every repo's answers draw on e
 memories. `recallTags` narrows reads to the tags you give, with the same placeholders as
 `retainTags`:
 
-```json
+```jsonc
 {
   "bankId": "shared",
-  "retainTags": ["repo:{gitRepoFullName}"],
-  "recallTags": ["repo:{gitRepoFullName}"],
-  "recallTagsMatch": "any_strict"
+  "retainTags": ["project:{gitProject}"],
+  "recallTags": ["project:{gitProject}"],
 }
 ```
 
@@ -790,10 +775,6 @@ curl -s -H "$AUTH" "$API/v1/default/banks/$BANK/documents"   # what was retained
 curl -s -H "$AUTH" -H 'Content-Type: application/json' \
   -d '{"query": "retry policy"}' "$API/v1/default/banks/$BANK/memories/recall"
 ```
-
-Percent-encode the bank ID when it contains percent signs. Using `{repoUrl}` as the bank template
-for `https://git.example.com/acme/tools.git` produces `https%3A%2F%2Fgit.example.com%2Facme%2Ftools.git`.
-Set `BANK` to `https%253A%252F%252Fgit.example.com%252Facme%252Ftools.git` in the commands.
 
 An empty bank, a 401, and a bank id that differs from the banner each point at a different fix:
 the seed has not run yet, the token is wrong, or bank resolution picked another bank.
