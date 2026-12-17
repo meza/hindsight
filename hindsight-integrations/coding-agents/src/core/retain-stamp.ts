@@ -11,6 +11,7 @@
  * the dynamic bank id uses, plus the things only a retain knows (its bank and session):
  *
  *   {gitProject} worktree-aware repo name      {project}  working-directory basename
+ *   {gitOwner} / {gitRepoFullName} / {repoUrl}  repository identity from origin (see README)
  *   {harness}    the agent that wrote it       {bankId}   the bank being written to
  *   {sessionId}  the agent session             {timestamp} ISO-8601, resolved at retain time
  *   {channel}    $HINDSIGHT_CHANNEL_ID         {user}     $HINDSIGHT_USER_ID
@@ -29,7 +30,7 @@
  */
 import { applyTemplate, type Resolvers } from "./template";
 import { log } from "./log";
-import { projectNameOf } from "./bank";
+import { projectNameOf, projectRemoteResolvers } from "./bank";
 import { gitBranch } from "./git";
 import { basename } from "node:path";
 
@@ -81,6 +82,7 @@ function resolversFor(ctx: RetainStampContext, branchOf: () => string | null): R
     // Worktree-aware like the bank id, so every linked worktree of a repo stamps the SAME name —
     // otherwise a shared bank ends up with `project:app` and `project:app-wt2` for one repository.
     gitProject: () => projectNameOf(ctx.directory, ctx.sessionRoot),
+    ...projectRemoteResolvers(ctx.directory, ctx.sessionRoot),
     project: () => (ctx.directory ? basename(ctx.directory) : "unknown"),
     harness: () => ctx.harness,
     bankId: () => ctx.bankId,
